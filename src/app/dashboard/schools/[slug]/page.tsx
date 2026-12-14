@@ -23,6 +23,19 @@ import SchoolBillingSection from '@/components/billing/SchoolBillingSection';
 import FeatureOverridesSection from '@/components/billing/FeatureOverridesSection';
 import InstallGuideDialog from '@/components/schools/InstallGuideDialog';
 import SchoolAssistantSection from '@/components/agent/SchoolAssistantSection';
+import PaymentGatewaySection from '@/components/schools/PaymentGatewaySection';
+
+/**
+ * Settings owned by the Payment gateway section. The generic settings route
+ * ignores them (the gateway route validates and audit-logs every change), so
+ * they are neither listed nor settable here.
+ */
+const GATEWAY_SETTING_KEYS = new Set([
+  'paymentGateway',
+  'upiVpa',
+  'upiPayeeName',
+  'upiBankName',
+]);
 
 const KNOWN_SECRETS = [
   { key: 'razorpay_key_id', label: 'Razorpay Key ID' },
@@ -329,6 +342,10 @@ export default function SchoolDetailPage() {
 
   async function handleSettingsAdd() {
     if (!school || !settingsKey.trim()) return;
+    if (GATEWAY_SETTING_KEYS.has(settingsKey.trim())) {
+      toast.error('Set the payment gateway in the Payment gateway section.');
+      return;
+    }
     let parsed: unknown = settingsValue;
     try {
       parsed = JSON.parse(settingsValue);
@@ -468,6 +485,10 @@ export default function SchoolDetailPage() {
       </ProtectedRoute>
     );
   }
+
+  const genericSettings = Object.entries(school.settings ?? {}).filter(
+    ([k]) => !GATEWAY_SETTING_KEYS.has(k),
+  );
 
   return (
     <ProtectedRoute requireRole="SYSTEM_ADMIN">
@@ -1035,10 +1056,10 @@ export default function SchoolDetailPage() {
               Settings
             </h2>
             <div className="space-y-2 mb-4">
-              {Object.entries(school.settings ?? {}).length === 0 ? (
+              {genericSettings.length === 0 ? (
                 <p className="text-sm text-chalk-faint">No settings yet.</p>
               ) : (
-                Object.entries(school.settings ?? {}).map(([k, v]) => (
+                genericSettings.map(([k, v]) => (
                   <div
                     key={k}
                     className="flex flex-col gap-1 text-sm font-mono bg-ink-850 px-3 py-2 rounded md:flex-row md:items-baseline md:justify-between md:gap-3"
@@ -1081,6 +1102,8 @@ export default function SchoolDetailPage() {
               refuses anyone else — so the panel is absent rather than empty.
               A section that renders only to say "you cannot see this" is a
               worse answer than not raising the subject. */}
+          {canSecrets && school && <PaymentGatewaySection slug={school.slug} />}
+
           {secretKeys && canSecrets && (
           <section className="panel p-6">
             <h2 className="t-section text-chalk border-b border-line pb-3 mb-5">

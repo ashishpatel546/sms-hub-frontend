@@ -153,6 +153,22 @@ export interface UpdateSchoolOwnerPayload {
 
 // ── Endpoint helpers ─────────────────────────────────────────────────────
 
+export type PaymentGateway = 'RAZORPAY' | 'DIRECT_UPI';
+
+export interface PaymentGatewaySettings {
+  gateway: PaymentGateway;
+  upiVpa: string | null;
+  upiPayeeName: string | null;
+  upiBankName: string | null;
+}
+
+export interface UpdatePaymentGatewayPayload {
+  gateway: PaymentGateway;
+  upiVpa?: string;
+  upiPayeeName?: string;
+  upiBankName?: string;
+}
+
 export const adminSchools = {
   list: (includeStats = false, signal?: AbortSignal) =>
     smsApi.get<School[]>(
@@ -187,6 +203,14 @@ export const adminSchools = {
     smsApi.patch<School>(`/admin/schools/${slug}/features`, { features }),
   updateSettings: (slug: string, settings: Record<string, unknown>) =>
     smsApi.patch<School>(`/admin/schools/${slug}/settings`, { settings }),
+  /** Which online gateway parents pay through, and the Direct UPI payee. */
+  getPaymentGateway: (slug: string) =>
+    smsApi.get<PaymentGatewaySettings>(`/admin/schools/${slug}/payment-gateway`),
+  updatePaymentGateway: (slug: string, body: UpdatePaymentGatewayPayload) =>
+    smsApi.patch<PaymentGatewaySettings>(
+      `/admin/schools/${slug}/payment-gateway`,
+      body,
+    ),
   updateProfile: (slug: string, profile: SchoolProfile) =>
     smsApi.patch<School>(`/admin/schools/${slug}/profile`, profile),
   uploadLogo: (slug: string, file: File) => {
