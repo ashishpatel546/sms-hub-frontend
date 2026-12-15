@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import QRCode from 'qrcode';
+import { AlertTriangle, BadgeCheck } from 'lucide-react';
+import Modal from '@/components/ui/Modal';
 import {
   adminSchools,
   type PaymentGateway,
@@ -11,6 +14,24 @@ import { apiErrorMessage } from '@/lib/utils';
 
 // Same rule as sms-backend's isValidVpa (direct-upi.rules.ts).
 const VPA_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,255}@[a-zA-Z]{2,64}$/;
+
+/** Seconds the change warning holds "Continue" back, so it is read first. */
+const WARN_SECONDS = 10;
+
+/**
+ * A ₹1 payment link with no `pn`, so the UPI app shows the name the bank
+ * registered for the UPI ID rather than one we supplied. `tr` is shaped like
+ * a claim reference (`UPI` + 8), which the Android app requires.
+ */
+function checkLink(vpa: string, ref: string): string {
+  return `upi://pay?pa=${encodeURIComponent(vpa)}&am=1.00&cu=INR&tr=${ref}&tn=${encodeURIComponent('Colegios UPI check')}`;
+}
+
+function newCheckRef(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return 'UPI' + Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
 
 const OPTIONS: { value: PaymentGateway; title: string; body: string }[] = [
   {
@@ -39,6 +60,15 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
   const [payee, setPayee] = useState('');
   const [bank, setBank] = useState('');
   const [busy, setBusy] = useState(false);
+  // ₹1 check: the UPI ID being checked and its QR, then the answer.
+  const [checking, setChecking] = useState<string | null>(null);
+  const [checkQr, setCheckQr] = useState('');
+  const [checkLinkUrl, setCheckLinkUrl] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [verifiedVpa, setVerifiedVpa] = useState<string | null>(null);
+  // Change warning with its countdown.
+  const [warning, setWarning] = useState(false);
+  const [wait, setWait] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,6 +90,12 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
     };
   }, [slug]);
 
+  useEffect(() => {
+    if (!warning || wait <= 0) return;
+    const id = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(id);
+  }, [warning, wait]);
+
   const vpaTrim = vpa.trim();
   const vpaInvalid = vpaTrim !== '' && !VPA_RE.test(vpaTrim);
   const missing =
@@ -70,18 +106,58 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
       vpaTrim.toLowerCase() !== (saved.upiVpa ?? '') ||
       payee.trim() !== (saved.upiPayeeName ?? '') ||
       bank.trim() !== (saved.upiBankName ?? ''));
+  const vpaLower = vpaTrim.toLowerCase();
   const vpaChanged =
-    !!saved?.upiVpa && vpaTrim.toLowerCase() !== saved.upiVpa;
+    gateway === 'DIRECT_UPI' && !!saved?.upiVpa && vpaLower !== saved.upiVpa;
+  const payeeChanged =
+    gateway === 'DIRECT_UPI' &&
+    !!saved?.upiPayeeName &&
+    payee.trim() !== saved.upiPayeeName;
 
-  async function save() {
+  /** Changing where parents' money goes, or the name they see, warns first. */
+  function save() {
     if (missing || vpaInvalid || !changed) return;
-    if (
-      vpaChanged &&
-      !confirm(
-        `Change the school's UPI ID from ${saved?.upiVpa} to ${vpaTrim.toLowerCase()}? Parents will pay the new ID from now on.`,
-      )
-    )
+    if (vpaChanged || payeeChanged) {
+      setWait(WARN_SECONDS);
+      setWarning(true);
       return;
+    }
+    void commit();
+  }
+
+  function startCheck() {
+    if (!vpaLower || vpaInvalid) return;
+    const link = checkLink(vpaLower, newCheckRef());
+    setCheckLinkUrl(link);
+    setCheckQr('');
+    setChecking(vpaLower);
+    QRCode.toDataURL(link, { width: 220, margin: 1 })
+      .then(setCheckQr)
+      .catch(() => setCheckQr(''));
+  }
+
+  async function answer(nameMatched: boolean) {
+    if (!checking) return;
+    setRecording(true);
+    try {
+      await adminSchools.recordUpiCheck(slug, checking, nameMatched);
+      if (nameMatched) {
+        setVerifiedVpa(checking);
+        toast.success(`Name confirmed for ${checking}`);
+      } else {
+        setVerifiedVpa(null);
+        toast.error('Wrong name: check the UPI ID before saving');
+      }
+      setChecking(null);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not record the check'));
+    } finally {
+      setRecording(false);
+    }
+  }
+
+  async function commit() {
+    setWarning(false);
     setBusy(true);
     try {
       const next = await adminSchools.updatePaymentGateway(slug, {
@@ -168,6 +244,22 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
                     ? 'Not a valid UPI ID (name@bank).'
                     : "Exactly as on the school's bank-issued QR."}
                 </p>
+                {verifiedVpa && verifiedVpa === vpaLower ? (
+                  <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-mint">
+                    <BadgeCheck className="h-4 w-4" aria-hidden /> Name
+                    confirmed
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startCheck}
+                    disabled={!vpaLower || vpaInvalid || busy}
+                    title="See the name the bank has for this UPI ID before saving"
+                    className="btn btn-secondary mt-2 text-xs disabled:opacity-40"
+                  >
+                    Verify with ₹1
+                  </button>
+                )}
               </div>
               <div>
                 <label htmlFor="pg-payee" className="field-label">
@@ -203,7 +295,7 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
 
           <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={() => void save()}
+              onClick={save}
               disabled={busy || !changed || missing || vpaInvalid}
               className="bg-mint text-ink-950 rounded-md px-4 py-2 text-sm hover:bg-mint-bright disabled:opacity-40"
             >
@@ -217,6 +309,126 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
           </div>
         </div>
       )}
+
+      <Modal
+        open={checking !== null}
+        onClose={() => !recording && setChecking(null)}
+        title="Verify the UPI ID with ₹1"
+        description={
+          <>
+            Scan with any UPI app. Before you pay, it shows the account
+            holder&apos;s name the bank has registered for{' '}
+            <span className="font-mono text-chalk">{checking}</span>.
+          </>
+        }
+        footer={
+          <>
+            <button
+              className="btn btn-ghost"
+              onClick={() => setChecking(null)}
+              disabled={recording}
+            >
+              Close
+            </button>
+            <button
+              className="btn btn-secondary"
+              onClick={() => void answer(false)}
+              disabled={recording}
+            >
+              No, wrong name
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => void answer(true)}
+              disabled={recording}
+            >
+              Yes, the name is right
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="mx-auto grid h-[236px] w-[236px] place-items-center rounded-lg bg-white p-2">
+            {checkQr ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={checkQr}
+                alt="₹1 UPI payment QR code"
+                width={220}
+                height={220}
+              />
+            ) : (
+              <span className="text-xs text-ink-950">Loading…</span>
+            )}
+          </div>
+          <p className="text-center text-xs text-chalk-dim">
+            On a phone?{' '}
+            <a href={checkLinkUrl} className="underline underline-offset-2">
+              Open the UPI app
+            </a>
+          </p>
+          <p className="text-[13px] leading-relaxed text-chalk-dim">
+            Was it the school&apos;s account name? If yes, you can pay the ₹1 to
+            also check the money arrives in the school&apos;s bank account.
+          </p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={warning}
+        onClose={() => setWarning(false)}
+        title="Check before you change the school's UPI account"
+        description="From now on, parents' fee payments go to the new account. Payments already started stay with the old UPI ID. The change is recorded in the school's activity log."
+        footer={
+          <>
+            <button className="btn btn-ghost" onClick={() => setWarning(false)}>
+              Cancel
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => void commit()}
+              disabled={wait > 0 || busy}
+            >
+              {wait > 0 ? `Continue in ${wait}s` : 'Yes, change it'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <dl className="space-y-3 rounded-lg border border-line p-3 text-[13px]">
+            {vpaChanged && (
+              <div className="min-w-0">
+                <dt className="font-semibold text-chalk">UPI ID</dt>
+                <dd className="mt-1 break-all font-mono text-chalk-dim">
+                  Now: <span className="line-through">{saved?.upiVpa}</span>
+                </dd>
+                <dd className="break-all font-mono font-semibold text-chalk">
+                  New: {vpaLower}
+                </dd>
+              </div>
+            )}
+            {payeeChanged && (
+              <div className="min-w-0">
+                <dt className="font-semibold text-chalk">Payee name</dt>
+                <dd className="mt-1 break-words text-chalk-dim">
+                  Now:{' '}
+                  <span className="line-through">{saved?.upiPayeeName}</span>
+                </dd>
+                <dd className="break-words font-semibold text-chalk">
+                  New: {payee.trim()}
+                </dd>
+              </div>
+            )}
+          </dl>
+          {vpaChanged && verifiedVpa !== vpaLower && (
+            <p className="flex items-start gap-2 rounded-lg border border-amber-edge bg-amber-tint p-3 text-xs text-amber">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              This UPI ID has not been verified with ₹1. Verify it first unless
+              you are sure the name is right.
+            </p>
+          )}
+        </div>
+      </Modal>
     </section>
   );
 }
