@@ -211,6 +211,12 @@ export const adminSchools = {
       `/admin/schools/${slug}/payment-gateway`,
       body,
     ),
+  /** Records the ₹1 check: did the UPI app show the school's account name? */
+  recordUpiCheck: (slug: string, upiVpa: string, nameMatched: boolean) =>
+    smsApi.post<{ ok: true }>(`/admin/schools/${slug}/payment-gateway/check`, {
+      upiVpa,
+      nameMatched,
+    }),
   updateProfile: (slug: string, profile: SchoolProfile) =>
     smsApi.patch<School>(`/admin/schools/${slug}/profile`, profile),
   uploadLogo: (slug: string, file: File) => {
