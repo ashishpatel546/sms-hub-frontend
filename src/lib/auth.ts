@@ -277,6 +277,9 @@ export async function refreshAccessToken(): Promise<string | null> {
 
     if (!res.ok) {
       // The server rejected the handle — expired, rotated away, or revoked.
+      // Drop it: the login page treats a stored refresh token as a live
+      // session and would send the visitor straight back to the dashboard.
+      removeToken();
       onRefreshed(null);
       return null;
     }
