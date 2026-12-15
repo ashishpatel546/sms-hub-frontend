@@ -3,7 +3,13 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import QRCode from 'qrcode';
-import { AlertTriangle, BadgeCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  BadgeCheck,
+  Copy,
+  Download,
+  Share2,
+} from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import {
   adminSchools,
@@ -64,7 +70,6 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
   // ₹1 check: the UPI ID being checked and its QR, then the answer.
   const [checking, setChecking] = useState<string | null>(null);
   const [checkQr, setCheckQr] = useState('');
-  const [checkLinkUrl, setCheckLinkUrl] = useState('');
   const [recording, setRecording] = useState(false);
   const [verifiedVpa, setVerifiedVpa] = useState<string | null>(null);
   // Change warning with its countdown.
@@ -129,12 +134,55 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
   function startCheck() {
     if (!vpaLower || vpaInvalid) return;
     const link = checkLink(vpaLower, newCheckRef());
-    setCheckLinkUrl(link);
     setCheckQr('');
     setChecking(vpaLower);
     QRCode.toDataURL(link, { width: 220, margin: 1 })
       .then(setCheckQr)
       .catch(() => setCheckQr(''));
+  }
+
+  async function copy(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${what} copied`);
+    } catch {
+      toast.error('Could not copy');
+    }
+  }
+
+  function saveQr() {
+    const a = document.createElement('a');
+    a.href = checkQr;
+    a.download = `upi-check-${checking}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  /**
+   * Sends the ₹1 QR to someone else (e.g. the school's accountant on
+   * WhatsApp) through the phone's share sheet; saves it where sharing a
+   * file is not possible (most desktops).
+   */
+  async function shareQr() {
+    if (!checkQr || !checking) return;
+    try {
+      const blob = await (await fetch(checkQr)).blob();
+      const file = new File([blob], `upi-check-${checking}.png`, {
+        type: 'image/png',
+      });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          text: `Please scan this QR in any UPI app and check the account name shown for ${checking} (₹1 test payment).`,
+        });
+        return;
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+    }
+    saveQr();
+    toast('Sharing is not available here, so the QR was saved instead.');
   }
 
   async function answer(nameMatched: boolean) {
@@ -317,8 +365,8 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
         title="Verify the UPI ID with ₹1"
         description={
           <>
-            Scan with any UPI app. Before you pay, it shows the account
-            holder&apos;s name the bank has registered for{' '}
+            Scan with any UPI app, or pay ₹1 to the UPI ID. Before you pay, it
+            shows the account holder&apos;s name the bank has registered for{' '}
             <span className="font-mono text-chalk">{checking}</span>.
           </>
         }
@@ -362,11 +410,39 @@ export default function PaymentGatewaySection({ slug }: { slug: string }) {
               <span className="text-xs text-ink-950">Loading…</span>
             )}
           </div>
+          {/* No "Open the UPI app": a UPI app opened by another app is
+              refused for many school UPI IDs (IDFC, 2026-12-15). */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => void copy(checking ?? '', 'UPI ID')}
+            >
+              <Copy className="size-3.5" aria-hidden /> Copy UPI ID
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => void copy('1', 'Amount')}
+            >
+              <Copy className="size-3.5" aria-hidden /> Copy amount
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => void shareQr()}
+              disabled={!checkQr}
+            >
+              <Share2 className="size-3.5" aria-hidden /> Share QR
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={saveQr}
+              disabled={!checkQr}
+            >
+              <Download className="size-3.5" aria-hidden /> Save QR
+            </button>
+          </div>
           <p className="text-center text-xs text-chalk-dim">
-            On a phone?{' '}
-            <a href={checkLinkUrl} className="underline underline-offset-2">
-              Open the UPI app
-            </a>
+            On a phone? Copy the UPI ID and pay ₹1 to it in your UPI app, or
+            share the QR to another phone and scan it there.
           </p>
           <p className="text-[13px] leading-relaxed text-chalk-dim">
             Was it the school&apos;s account name? If yes, you can pay the ₹1 to
