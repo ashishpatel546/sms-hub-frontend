@@ -20,11 +20,12 @@ const WARN_SECONDS = 10;
 
 /**
  * A ₹1 payment link with no `pn`, so the UPI app shows the name the bank
- * registered for the UPI ID rather than one we supplied. `tr` is shaped like
- * a claim reference (`UPI` + 8), which the Android app requires.
+ * registered for the UPI ID rather than one we supplied. The note carries a
+ * claim-shaped reference (`UPI` + 8), which the Android app requires. No
+ * `tr`: banks refuse it app-to-app for counter-QR merchant IDs.
  */
 function checkLink(vpa: string, ref: string): string {
-  return `upi://pay?pa=${encodeURIComponent(vpa)}&am=1.00&cu=INR&tr=${ref}&tn=${encodeURIComponent('Colegios UPI check')}`;
+  return `upi://pay?pa=${encodeURIComponent(vpa).replace(/%40/g, '@')}&am=1.00&cu=INR&tn=${encodeURIComponent(`Colegios UPI check ${ref}`)}`;
 }
 
 function newCheckRef(): string {
