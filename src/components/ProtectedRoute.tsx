@@ -11,6 +11,7 @@ import {
   hasAccess,
   isAccessTokenExpired,
   refreshAccessToken,
+  removeToken,
   logout,
   TOTP_SETUP_PATH,
   type HubAccessLevel,
@@ -84,6 +85,8 @@ export default function ProtectedRoute({
       if (requireRole) {
         // Tolerate legacy lowercase callers like `'system_admin'`.
         if (user.role !== requireRole.toUpperCase()) {
+          // Clear it, or the login page forwards this token right back here.
+          removeToken();
           router.replace('/login');
           return;
         }
